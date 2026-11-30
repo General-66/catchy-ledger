@@ -7,6 +7,7 @@ using Ledger.Api.Errors;
 using Ledger.Api.Logging;
 using Ledger.Api.OpenApi;
 using Ledger.Api.Transactions;
+using Ledger.Api.Reports;
 using Ledger.Infrastructure;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
@@ -42,9 +43,11 @@ builder.Services.AddProblemDetails(options => options.CustomizeProblemDetails = 
 builder.Services.AddExceptionHandler<LedgerExceptionHandler>();
 builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = true);
 
-// The books and the audit log. Both connect as the API's own login, a member of the ledger_app role, never as sa.
+// The books, the audit log and the reports. All three connect as the API's own login, a member of the ledger_app
+// role, never as sa.
 builder.Services.AddSingleton(services => new SqlLedger(LedgerConnectionString(services)));
 builder.Services.AddSingleton(services => new SqlAuditLog(LedgerConnectionString(services)));
+builder.Services.AddSingleton(services => new SqlReports(LedgerConnectionString(services)));
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<BusinessCalendar>();
 
@@ -93,6 +96,7 @@ app.MapHealthChecks("/health").AllowAnonymous();
 
 app.MapAccountEndpoints();
 app.MapTransactionEndpoints();
+app.MapReportEndpoints();
 app.MapAuditEndpoints();
 
 app.Run();
