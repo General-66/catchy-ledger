@@ -1,4 +1,4 @@
-@run = 0003
+@run = 0004
 
 # The plan's betting example, end to end through the API.
 #
@@ -167,3 +167,49 @@ Content-Type: application/json
     { "accountId": 2, "side": "Credit", "amountMinor": 100000 }
   ]
 }
+
+
+### 15. Rename the wallet. The old name isn't lost: SQL Server keeps it in dbo.AccountsHistory.
+PATCH {{HostAddress}}/accounts/{{wallet.response.body.$.id}}
+X-Api-Key: {{WriteKey}}
+Content-Type: application/json
+
+{
+  "name": "Customer Wallet {{run}}, renamed"
+}
+
+### 16. Every version of the wallet: the name it was opened with, then the new one, each with who made it.
+GET {{HostAddress}}/accounts/{{wallet.response.body.$.id}}/history
+X-Api-Key: {{ReadKey}}
+
+### 17. The wallet's balance at the end of 1 January 2026, before any of this happened: ZAR 0.00.
+GET {{HostAddress}}/accounts/{{wallet.response.body.$.id}}/balance?asOf=2026-01-01
+X-Api-Key: {{ReadKey}}
+
+### 18. The wallet's statement for this month: every posting above, with the balance after each.
+GET {{HostAddress}}/accounts/{{wallet.response.body.$.id}}/statement
+X-Api-Key: {{ReadKey}}
+
+### 19. The trial balance today: every account with a balance, debits and credits, the two totals equal.
+GET {{HostAddress}}/reports/trial-balance
+X-Api-Key: {{ReadKey}}
+
+### 20. Request 14 again with a new key and a correlation ID of your own, so you can look it up next: 422 again.
+POST {{HostAddress}}/transactions
+X-Api-Key: {{WriteKey}}
+Idempotency-Key: too-big-again-{{run}}
+X-Correlation-Id: refused-bet-{{run}}
+Content-Type: application/json
+
+{
+  "description": "Bet placed",
+  "currency": "ZAR",
+  "lines": [
+    { "accountId": {{wallet.response.body.$.id}}, "side": "Debit", "amountMinor": 100000 },
+    { "accountId": 2, "side": "Credit", "amountMinor": 100000 }
+  ]
+}
+
+### 21. What the audit log says about request 20: who asked, what for, and why it was refused.
+GET {{HostAddress}}/audit?correlationId=refused-bet-{{run}}
+X-Api-Key: {{ReadKey}}
