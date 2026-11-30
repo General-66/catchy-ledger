@@ -26,7 +26,7 @@ services:
 
   seq:
     # Seq: a log server with a web page for searching the API's structured logs, at http://localhost:5380.
-    image: datalust/seq:2025.2
+    image: datalust/seq:latest
     environment:
       ACCEPT_EULA: "Y"
       # No sign-in. Safe only because the port below is open to this computer alone; never do this on a server.
