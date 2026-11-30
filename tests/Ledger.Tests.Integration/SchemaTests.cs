@@ -16,7 +16,7 @@ public sealed class SchemaTests(SqlServerFixture sqlServer) : IAsyncLifetime
     public Task DisposeAsync() => Task.CompletedTask;
 
     [Fact]
-    public async Task Transactions_and_Postings_are_append_only_ledger_tables_and_the_others_are_not()
+    public async Task The_books_and_the_audit_log_are_append_only_ledger_tables_and_the_others_are_not()
     {
         const string sql = "SELECT ledger_type_desc FROM sys.tables WHERE object_id = OBJECT_ID(@Table);";
 
@@ -24,6 +24,7 @@ public sealed class SchemaTests(SqlServerFixture sqlServer) : IAsyncLifetime
         Assert.Equal("APPEND_ONLY_LEDGER_TABLE", await _database.ScalarAsync<string>(sql, new { Table = "dbo.Postings" }));
         Assert.Equal("NON_LEDGER_TABLE", await _database.ScalarAsync<string>(sql, new { Table = "dbo.Accounts" }));
         Assert.Equal("NON_LEDGER_TABLE", await _database.ScalarAsync<string>(sql, new { Table = "dbo.AccountBalances" }));
+        Assert.Equal("APPEND_ONLY_LEDGER_TABLE", await _database.ScalarAsync<string>(sql, new { Table = "dbo.AuditLog" }));
     }
 
     [Fact]
@@ -43,7 +44,7 @@ public sealed class SchemaTests(SqlServerFixture sqlServer) : IAsyncLifetime
         var scriptsInDb = typeof(LedgerMigrator).Assembly.GetManifestResourceNames()
             .Count(name => name.StartsWith(LedgerMigrator.ScriptPrefix, StringComparison.Ordinal));
 
-        Assert.Equal(10, scriptsInDb);
+        Assert.Equal(11, scriptsInDb);
         Assert.Equal(scriptsInDb, scriptsRun);
     }
 
@@ -52,7 +53,7 @@ public sealed class SchemaTests(SqlServerFixture sqlServer) : IAsyncLifetime
     {
         LedgerMigrator.Migrate(_database.AdminConnectionString);
 
-        Assert.Equal(10, await _database.ScalarAsync<int>("SELECT COUNT(*) FROM dbo.SchemaVersions;"));
+        Assert.Equal(11, await _database.ScalarAsync<int>("SELECT COUNT(*) FROM dbo.SchemaVersions;"));
     }
 
     [Fact]
