@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Ledger.Api;
 using Ledger.Api.Accounts;
+using Ledger.Api.Audit;
 using Ledger.Api.Authentication;
 using Ledger.Api.Errors;
 using Ledger.Api.Logging;
@@ -28,19 +29,22 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 });
 
 // Every error is Problem Details JSON with a "code" (see Errors/Problems.cs), whatever produced it. Errors ASP.NET
-// Core answers by itself, such as a 404 for an unknown route, get a code here.
+// Core answers by itself, such as a 404 for an unknown route, get a code here. Every error also carries the
+// request's correlation ID, and its code and reason go into the request's audit row.
 builder.Services.AddProblemDetails(options => options.CustomizeProblemDetails = context =>
 {
-    context.ProblemDetails.Instance ??= context.HttpContext.Request.Path;
+    var http = context.HttpContext;
+    context.ProblemDetails.Instance ??= http.Request.Path;
     context.ProblemDetails.Extensions.TryAdd("code", Problems.CodeFor(context.ProblemDetails.Status));
+    context.ProblemDetails.Extensions["correlationId"] = CorrelationIds.Of(http);
+    http.Audit().RecordProblem(context.ProblemDetails);
 });
 builder.Services.AddExceptionHandler<LedgerExceptionHandler>();
 builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = true);
 
-// The books. The API connects as its own login, a member of the ledger_app role, never as sa.
-builder.Services.AddSingleton(services => new SqlLedger(
-    services.GetRequiredService<IConfiguration>().GetConnectionString("Ledger")
-    ?? throw new InvalidOperationException("ConnectionStrings:Ledger is missing. Add it with Manage User Secrets on Ledger.Api.")));
+// The books and the audit log. Both connect as the API's own login, a member of the ledger_app role, never as sa.
+builder.Services.AddSingleton(services => new SqlLedger(LedgerConnectionString(services)));
+builder.Services.AddSingleton(services => new SqlAuditLog(LedgerConnectionString(services)));
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<BusinessCalendar>();
 
@@ -68,7 +72,11 @@ var app = builder.Build();
 app.Services.GetRequiredService<ApiKeyStore>();
 app.Services.GetRequiredService<SqlLedger>();
 
-app.UseLedgerRequestLogging(); // One log line per request as it finishes
+// The order matters: each step wraps every step after it.
+app.UseMiddleware<CorrelationIdMiddleware>(); // 1. Settle the correlation ID first, so everything after it can use it.
+app.UseLedgerRequestLogging();                // 2. One log line per request as it finishes, carrying that ID.
+app.UseMiddleware<AuditMiddleware>();         // 3. One audit row per request. Outside the exception handler, so it
+                                              //    sees the answer the caller really gets, errors included.
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseHttpsRedirection();
@@ -85,5 +93,11 @@ app.MapHealthChecks("/health").AllowAnonymous();
 
 app.MapAccountEndpoints();
 app.MapTransactionEndpoints();
+app.MapAuditEndpoints();
 
 app.Run();
+
+// The API's own connection string, from User Secrets on your laptop and App Service settings in Azure.
+static string LedgerConnectionString(IServiceProvider services) =>
+    services.GetRequiredService<IConfiguration>().GetConnectionString("Ledger")
+    ?? throw new InvalidOperationException("ConnectionStrings:Ledger is missing. Add it with Manage User Secrets on Ledger.Api.");
