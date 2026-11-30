@@ -78,6 +78,10 @@ public static class Problems
     public static IResult Result(int status, string code, string title, string detail) =>
         TypedResults.Problem(Create(status, code, title, detail));
 
+    /// <summary>A 404 for an account Id that doesn't exist.</summary>
+    public static IResult AccountNotFound(long id) =>
+        Result(StatusCodes.Status404NotFound, ProblemCodes.AccountNotFound, "Account not found", $"Account {id} does not exist.");
+
     /// <summary>A 400 listing every invalid field, keyed by its JSON name, such as "lines[1].amountMinor".</summary>
     public static IResult Validation(ValidationErrors errors) => TypedResults.ValidationProblem(
         errors.ToDictionary(),
@@ -103,6 +107,8 @@ public static class Problems
             "Insufficient funds", error.Message),
         LedgerErrors.UnknownAccount => Create(StatusCodes.Status422UnprocessableEntity, ProblemCodes.UnknownAccount,
             "Unknown account", error.Message),
+        LedgerErrors.AccountNotFound => Create(StatusCodes.Status404NotFound, ProblemCodes.AccountNotFound,
+            "Account not found", error.Message),
         LedgerErrors.TransactionNotFound => Create(StatusCodes.Status404NotFound, ProblemCodes.TransactionNotFound,
             "Transaction not found", error.Message),
         LedgerErrors.AlreadyReversed => Create(StatusCodes.Status409Conflict, ProblemCodes.AlreadyReversed,

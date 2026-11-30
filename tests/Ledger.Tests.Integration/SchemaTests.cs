@@ -44,7 +44,7 @@ public sealed class SchemaTests(SqlServerFixture sqlServer) : IAsyncLifetime
         var scriptsInDb = typeof(LedgerMigrator).Assembly.GetManifestResourceNames()
             .Count(name => name.StartsWith(LedgerMigrator.ScriptPrefix, StringComparison.Ordinal));
 
-        Assert.Equal(11, scriptsInDb);
+        Assert.Equal(12, scriptsInDb);
         Assert.Equal(scriptsInDb, scriptsRun);
     }
 
@@ -53,7 +53,7 @@ public sealed class SchemaTests(SqlServerFixture sqlServer) : IAsyncLifetime
     {
         LedgerMigrator.Migrate(_database.AdminConnectionString);
 
-        Assert.Equal(11, await _database.ScalarAsync<int>("SELECT COUNT(*) FROM dbo.SchemaVersions;"));
+        Assert.Equal(12, await _database.ScalarAsync<int>("SELECT COUNT(*) FROM dbo.SchemaVersions;"));
     }
 
     [Fact]
@@ -74,5 +74,17 @@ public sealed class SchemaTests(SqlServerFixture sqlServer) : IAsyncLifetime
         // Script 0008 worked out a balance for every account that existed before it; usp_CreateAccount adds one for each new one.
         Assert.Empty(await _database.AccountsWithWrongBalancesAsync());
         Assert.Equal(4, await _database.ScalarAsync<int>("SELECT COUNT(*) FROM dbo.AccountBalances WHERE AccountId <= 4 AND BalanceMinor = 0;"));
+    }
+
+    [Fact]
+    public async Task Accounts_is_a_temporal_table_that_keeps_its_old_versions_in_AccountsHistory()
+    {
+        const string sql = """
+            SELECT CONCAT(temporal_type_desc, ' ', OBJECT_NAME(history_table_id))
+            FROM sys.tables
+            WHERE object_id = OBJECT_ID(N'dbo.Accounts');
+            """;
+
+        Assert.Equal("SYSTEM_VERSIONED_TEMPORAL_TABLE AccountsHistory", await _database.ScalarAsync<string>(sql));
     }
 }

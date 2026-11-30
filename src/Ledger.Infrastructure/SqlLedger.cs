@@ -34,17 +34,21 @@ public sealed class SqlLedger
 
     /// <summary>
     /// Opens an account, with a stored balance of zero, through dbo.usp_CreateAccount, and returns it with the Id
-    /// SQL Server gave it. A code already in use fails with error 2627 on UQ_Accounts_Code.
+    /// SQL Server gave it. <paramref name="changedBy"/> is the caller opening it, recorded with the account's first
+    /// version. A code already in use fails with error 2627 on UQ_Accounts_Code.
     /// </summary>
     public async Task<Account> CreateAccountAsync(
-        string code, string name, AccountType type, Currency currency, bool allowOverdraft, CancellationToken cancellationToken = default)
+        string code, string name, AccountType type, Currency currency, bool allowOverdraft, string changedBy,
+        CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(code);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(currency);
+        ArgumentException.ThrowIfNullOrWhiteSpace(changedBy);
         // A stored procedure silently cuts a too-long value down to its parameter's size, as RequestInfo explains.
         ArgumentOutOfRangeException.ThrowIfGreaterThan(code.Length, MaxAccountCodeLength, nameof(code));
         ArgumentOutOfRangeException.ThrowIfGreaterThan(name.Length, MaxAccountNameLength, nameof(name));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(changedBy.Length, RequestInfo.MaxLength, nameof(changedBy));
 
         var parameters = new DynamicParameters();
         parameters.Add("@Code", code);
@@ -52,6 +56,7 @@ public sealed class SqlLedger
         parameters.Add("@Type", type.ToString());
         parameters.Add("@Currency", currency.Code);
         parameters.Add("@AllowOverdraft", allowOverdraft);
+        parameters.Add("@ChangedBy", changedBy);
         parameters.Add("@AccountId", dbType: DbType.Int64, direction: ParameterDirection.Output);
 
         await using var connection = new SqlConnection(_connectionString);
@@ -78,6 +83,67 @@ public sealed class SqlLedger
             ? null
             : new Account(row.Id, row.Code, row.Name, Enum.Parse<AccountType>(row.Type), Currency.FromCode(row.Currency), row.AllowOverdraft);
     }
+
+    /// <summary>
+    /// Changes an account's name, its overdraft setting, or both, through dbo.usp_UpdateAccount. Null leaves that one
+    /// as it is. Returns false if nothing actually changed, and then no new version is written. An account that
+    /// doesn't exist fails with error 50014.
+    /// </summary>
+    public async Task<bool> UpdateAccountAsync(
+        long accountId, string? name, bool? allowOverdraft, string changedBy, CancellationToken cancellationToken = default)
+    {
+        if (name is not null)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(name);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(name.Length, MaxAccountNameLength, nameof(name));
+        }
+
+        ArgumentException.ThrowIfNullOrWhiteSpace(changedBy);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(changedBy.Length, RequestInfo.MaxLength, nameof(changedBy));
+
+        // The procedure takes the account's balance lock, like a posting, so it's retried after a deadlock like one.
+        // Running it again is safe: it sets values, it doesn't add to them.
+        return await _retryPolicy.ExecuteAsync(async () =>
+        {
+            var parameters = new DynamicParameters();
+            parameters.Add("@AccountId", accountId);
+            parameters.Add("@Name", name);
+            parameters.Add("@AllowOverdraft", allowOverdraft);
+            parameters.Add("@ChangedBy", changedBy);
+            parameters.Add("@Changed", dbType: DbType.Boolean, direction: ParameterDirection.Output);
+
+            await using var connection = new SqlConnection(_connectionString);
+            await connection.ExecuteAsync(new CommandDefinition(
+                "dbo.usp_UpdateAccount", parameters, commandType: CommandType.StoredProcedure, cancellationToken: cancellationToken));
+
+            return parameters.Get<bool>("@Changed");
+        }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Every version of an account, oldest first, from its temporal table: its name and overdraft setting, who made
+    /// the version, and when it was in force. The current version has no end, so its ValidToUtc is null.
+    /// </summary>
+    public async Task<IReadOnlyList<AccountVersion>> GetAccountHistoryAsync(long accountId, CancellationToken cancellationToken = default)
+    {
+        // FOR SYSTEM_TIME ALL reads the current row and every old one in dbo.AccountsHistory together.
+        // ValidFrom and ValidTo are HIDDEN columns, so they have to be named to be read.
+        const string sql = """
+            SELECT Name, AllowOverdraft, ChangedBy, ValidFrom, ValidTo
+            FROM dbo.Accounts FOR SYSTEM_TIME ALL
+            WHERE Id = @Id
+            ORDER BY ValidFrom;
+            """;
+
+        await using var connection = new SqlConnection(_connectionString);
+        var rows = await connection.QueryAsync<AccountVersionRow>(new CommandDefinition(
+            sql, new { Id = accountId }, cancellationToken: cancellationToken));
+
+        // The current version's ValidTo is the largest datetime2 there is, 9999-12-31: "no end yet".
+        return [.. rows.Select(row => new AccountVersion(
+            row.Name, row.AllowOverdraft, row.ChangedBy, row.ValidFrom, row.ValidTo.Year == 9999 ? null : row.ValidTo))];
+    }
+
 
     /// <summary>
     /// Posts a balanced transaction through dbo.usp_PostTransaction and returns its new Id.
@@ -330,5 +396,18 @@ public sealed class SqlLedger
         public long Id { get; init; }
 
         public byte[] RequestHash { get; init; } = [];
+    }
+
+    private sealed class AccountVersionRow
+    {
+        public string Name { get; init; } = "";
+
+        public bool AllowOverdraft { get; init; }
+
+        public string? ChangedBy { get; init; }
+
+        public DateTime ValidFrom { get; init; }
+
+        public DateTime ValidTo { get; init; }
     }
 }

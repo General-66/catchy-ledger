@@ -16,15 +16,14 @@ internal sealed record LabBooks(Account Bank, Account OpenBets, IReadOnlyList<Ac
         var ledger = new SqlLedger(connectionString);
         var suffix = Guid.NewGuid().ToString("N")[..8];
 
-        var bank = await ledger.CreateAccountAsync($"1000-{suffix}", "Lab Bank", AccountType.Asset, Currency.ZAR, allowOverdraft: true);
-        var openBets = await ledger.CreateAccountAsync($"2100-{suffix}", "Lab Open Bets", AccountType.Liability, Currency.ZAR, allowOverdraft: true);
+        var bank = await ledger.CreateAccountAsync($"1000-{suffix}", "Lab Bank", AccountType.Asset, Currency.ZAR, allowOverdraft: true, changedBy: "race-lab");
+        var openBets = await ledger.CreateAccountAsync($"2100-{suffix}", "Lab Open Bets", AccountType.Liability, Currency.ZAR, allowOverdraft: true, changedBy: "race-lab");
 
         var opened = new List<Account>();
         await using var connection = new SqlConnection(connectionString);
         for (var number = 1; number <= wallets; number++)
         {
-            var wallet = await ledger.CreateAccountAsync(
-                $"2000-{suffix}-{number:D2}", $"Lab Wallet {number}", AccountType.Liability, Currency.ZAR, allowOverdraft: false);
+            var wallet = await ledger.CreateAccountAsync($"2000-{suffix}-{number:D2}", $"Lab Wallet {number}", AccountType.Liability, Currency.ZAR, allowOverdraft: false, changedBy: "race-lab");
 
             // Funded by the lab's own deposit procedure, which moves the stored balances itself, before Step 5 and after.
             await connection.ExecuteAsync(

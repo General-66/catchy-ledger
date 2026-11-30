@@ -1,4 +1,5 @@
-﻿using Ledger.Api.Authentication;
+﻿using Ledger.Api.Audit;
+using Ledger.Api.Authentication;
 using Ledger.Api.Errors;
 using Ledger.Domain;
 using Ledger.Infrastructure;
@@ -31,10 +32,31 @@ public static class AccountEndpoints
             .Produces<AccountResponse>()
             .ProducesProblem(StatusCodes.Status404NotFound);
 
+        accounts.MapPatch("/{id:long}", UpdateAsync)
+            .RequireAuthorization(LedgerPolicies.Write)
+            .WithName("UpdateAccount")
+            .WithSummary("Rename an account, or change whether it may be overdrawn")
+            .WithDescription("Send name, allowOverdraft or both; a field left out stays as it is. Code, type and currency "
+                + "never change. Every change is kept, with who made it: see GET /accounts/{id}/history. Sending the "
+                + "same values again changes nothing, so a retry is safe without an Idempotency-Key.")
+            .Produces<AccountResponse>()
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        accounts.MapGet("/{id:long}/history", HistoryAsync)
+            .RequireAuthorization(LedgerPolicies.Read)
+            .WithName("GetAccountHistory")
+            .WithSummary("Every version of an account's details")
+            .WithDescription("Each name and overdraft setting the account has had, who set it, and when it was in force, "
+                + "kept by SQL Server's temporal table. Balances aren't here: they come from the postings.")
+            .Produces<AccountHistoryResponse>()
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
         return app;
     }
 
-    private static async Task<IResult> CreateAsync(CreateAccountRequest request, SqlLedger ledger, CancellationToken cancellationToken)
+    private static async Task<IResult> CreateAsync(
+        CreateAccountRequest request, HttpContext http, SqlLedger ledger, CancellationToken cancellationToken)
     {
         var errors = request.Validate();
         if (errors.Any)
@@ -45,8 +67,10 @@ public static class AccountEndpoints
         try
         {
             var account = await ledger.CreateAccountAsync(
-                request.Code, request.Name, request.Type, Currency.FromCode(request.Currency), request.AllowOverdraft, cancellationToken);
+                request.Code, request.Name, request.Type, Currency.FromCode(request.Currency), request.AllowOverdraft,
+                CallerOf(http), cancellationToken);
 
+            http.Audit().AccountId = account.Id;
             return TypedResults.Created($"/accounts/{account.Id}", AccountResponse.From(account, Money.Zero(account.Currency)));
         }
         catch (SqlException error) when (error.Number == LedgerErrors.DuplicateKey && error.Message.Contains("UQ_Accounts_Code"))
@@ -56,16 +80,55 @@ public static class AccountEndpoints
         }
     }
 
-    private static async Task<IResult> GetAsync(long id, SqlLedger ledger, CancellationToken cancellationToken)
+    private static async Task<IResult> GetAsync(long id, HttpContext http, SqlLedger ledger, CancellationToken cancellationToken)
     {
+        http.Audit().AccountId = id;
+
         var account = await ledger.GetAccountAsync(id, cancellationToken);
         if (account is null)
         {
-            return Problems.Result(StatusCodes.Status404NotFound, ProblemCodes.AccountNotFound,
-                "Account not found", $"Account {id} does not exist.");
+            return Problems.AccountNotFound(id);
         }
 
         var storedBalance = await ledger.GetStoredBalanceAsync(account, cancellationToken);
         return TypedResults.Ok(AccountResponse.From(account, storedBalance));
     }
+
+    private static async Task<IResult> UpdateAsync(
+        long id, UpdateAccountRequest request, HttpContext http, SqlLedger ledger, CancellationToken cancellationToken)
+    {
+        http.Audit().AccountId = id;
+
+        var errors = request.Validate();
+        if (errors.Any)
+        {
+            return Problems.Validation(errors);
+        }
+
+        // An account that doesn't exist makes the procedure throw 50014, which LedgerExceptionHandler answers with a 404.
+        await ledger.UpdateAccountAsync(id, request.Name, request.AllowOverdraft, CallerOf(http), cancellationToken);
+
+        var account = await ledger.GetAccountAsync(id, cancellationToken)
+            ?? throw new InvalidOperationException($"Account {id} was changed but can't be read back.");
+        var storedBalance = await ledger.GetStoredBalanceAsync(account, cancellationToken);
+        return TypedResults.Ok(AccountResponse.From(account, storedBalance));
+    }
+
+    private static async Task<IResult> HistoryAsync(long id, HttpContext http, SqlLedger ledger, CancellationToken cancellationToken)
+    {
+        http.Audit().AccountId = id;
+
+        var account = await ledger.GetAccountAsync(id, cancellationToken);
+        if (account is null)
+        {
+            return Problems.AccountNotFound(id);
+        }
+
+        var versions = await ledger.GetAccountHistoryAsync(id, cancellationToken);
+        return TypedResults.Ok(AccountHistoryResponse.From(account, versions));
+    }
+
+    // The caller named by the API key. Only authenticated callers reach these endpoints.
+    private static string CallerOf(HttpContext http) =>
+        http.User.Identity?.Name ?? throw new InvalidOperationException("Only callers with an API key reach this endpoint.");
 }

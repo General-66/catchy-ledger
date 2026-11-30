@@ -75,7 +75,7 @@ public sealed class ImmutabilityTests(SqlServerFixture sqlServer) : IAsyncLifeti
     public async Task The_app_role_is_denied_every_direct_write_to_the_books()
     {
         // The ledger tables refuse UPDATE and DELETE before a DENY is ever checked, so read the DENYs from db/0006,
-        // 0008 and 0011 straight out of SQL Server's permission catalog instead.
+        // 0008, 0011 and 0012 straight out of SQL Server's permission catalog instead.
         await using var connection = new SqlConnection(_database.AdminConnectionString);
         var denied = await connection.QueryAsync<string>(
             """
@@ -88,7 +88,8 @@ public sealed class ImmutabilityTests(SqlServerFixture sqlServer) : IAsyncLifeti
         string[] expected =
         [
             "AccountBalances DELETE", "AccountBalances INSERT", "AccountBalances UPDATE",
-            "Accounts INSERT",
+            "Accounts DELETE", "Accounts INSERT", "Accounts UPDATE",
+            "AccountsHistory DELETE", "AccountsHistory INSERT", "AccountsHistory UPDATE",
             "AuditLog DELETE", "AuditLog INSERT", "AuditLog UPDATE",
             "Postings DELETE", "Postings INSERT", "Postings UPDATE",
             "Transactions DELETE", "Transactions INSERT", "Transactions UPDATE",
