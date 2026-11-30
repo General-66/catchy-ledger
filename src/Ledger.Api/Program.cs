@@ -3,6 +3,7 @@ using Ledger.Api;
 using Ledger.Api.Accounts;
 using Ledger.Api.Authentication;
 using Ledger.Api.Errors;
+using Ledger.Api.Logging;
 using Ledger.Api.OpenApi;
 using Ledger.Api.Transactions;
 using Ledger.Infrastructure;
@@ -11,6 +12,9 @@ using Microsoft.AspNetCore.Authorization;
 using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Structured logs: the console always; in Development also a daily file and Seq (Logging/LedgerLogging.cs).
+builder.AddLedgerLogging();
 
 // JSON reads strictly: a missing, misspelled or null field is a 400, never a silent default, and a number must be
 // a JSON number, not a string. Enums travel as words: "Debit", "Liability".
@@ -64,6 +68,7 @@ var app = builder.Build();
 app.Services.GetRequiredService<ApiKeyStore>();
 app.Services.GetRequiredService<SqlLedger>();
 
+app.UseLedgerRequestLogging(); // One log line per request as it finishes
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseHttpsRedirection();

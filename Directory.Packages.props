@@ -5,8 +5,8 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup Label="Configuration">
-	<PackageVersion Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="10.0.15" />
-	<PackageVersion Include="Microsoft.Extensions.Configuration.UserSecrets" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration.UserSecrets" Version="10.0.15" />
   </ItemGroup>
   <ItemGroup Label="API">
     <PackageVersion Include="FsCheck" Version="3.6.0" />
@@ -14,6 +14,10 @@
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.13" />
     <PackageVersion Include="Scalar.AspNetCore" Version="3.2.0" />
     <PackageVersion Include="Testcontainers.MsSql" Version="4.17.0" />
+  </ItemGroup>
+  <ItemGroup Label="Logging">
+	<PackageVersion Include="Serilog.AspNetCore" Version="10.0.0" />
+	<PackageVersion Include="Serilog.Sinks.Seq" Version="9.2.0" />
   </ItemGroup>
   <ItemGroup Label="Data">
     <PackageVersion Include="Dapper" Version="2.1.89" />
