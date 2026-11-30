@@ -16,6 +16,9 @@ Every `.sql` file here is compiled into `Ledger.Infrastructure.dll`, so a new sc
 | `0008_create_account_balances.sql` | AccountBalances, one stored balance per account, and usp_CreateAccount, the only way to open an account |
 | `0009_lock_balances_when_posting.sql` | usp_WriteTransaction: locks balances in ascending account Id order, applies the insufficient-funds rule, then writes. usp_PostTransaction calls it |
 | `0010_lock_balances_when_reversing.sql` | usp_ReverseTransaction takes the same path |
+| `0011_create_audit_log.sql` | AuditLog, an append-only ledger table with one row per request, and usp_WriteAuditEntry, the only way to write it |
+| `0012_keep_account_history.sql` | Makes Accounts a temporal table that keeps every version in AccountsHistory. usp_CreateAccount records who opened an account; usp_UpdateAccount changes its name or overdraft setting |
+| `0013_create_account_statement.sql` | usp_GetAccountStatement: an account's opening balance and lines with a running balance, read from one snapshot |
 
 Rules:
 
@@ -23,3 +26,5 @@ Rules:
 - Transactions and Postings are ledger tables: a column added to them must be nullable, and data types can't change.
 - The procedures report broken rules with error numbers 50001 to 50021, listed in `LedgerErrors.cs`.
 - AccountBalances is an ordinary table, changed only by usp_WriteTransaction. It must always equal the sum of each account's postings; the postings are the record.
+- AuditLog is an append-only ledger table, like the books. The app writes it only through usp_WriteAuditEntry.
+- Accounts is a system-versioned temporal table. Change an account only through usp_UpdateAccount; SQL Server keeps every old version in AccountsHistory.
