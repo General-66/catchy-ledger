@@ -58,7 +58,7 @@ jobs:
         run: cp .env.example .env
 
       - name: Start SQL Server and wait until healthy
-        run: docker compose up --detach --wait --wait-timeout 180
+        run: docker compose up --detach --wait --wait-timeout 180 sqlserver
 
       - name: Run a query against SQL Server
         run: |

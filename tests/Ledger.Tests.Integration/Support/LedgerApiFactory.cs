@@ -42,6 +42,7 @@ public sealed class LedgerApiFactory(string appConnectionString) : WebApplicatio
         builder.ConfigureAppConfiguration(configuration => configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["ConnectionStrings:Ledger"] = appConnectionString,
+            ["Logs:MinimumLevel"] = "Warning", // Warnings and errors only: a test run sends thousands of requests, and the console needn't list them all.
             [$"ApiKeys:{TestApiKeys.WriterName}:Key"] = TestApiKeys.Writer,
             [$"ApiKeys:{TestApiKeys.WriterName}:Role"] = "Write",
             [$"ApiKeys:{TestApiKeys.SecondWriterName}:Key"] = TestApiKeys.SecondWriter,

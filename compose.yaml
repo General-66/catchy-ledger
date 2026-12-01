@@ -1,5 +1,5 @@
 # Local development environment. Start it with:  docker compose up -d --wait
-# Phase 0 runs SQL Server only; the API joins this file in a later phase.
+# SQL Server for the ledger, and Seq for searching the API's logs. The API itself runs from Visual Studio.
 name: catchy-ledger
 
 services:
@@ -11,6 +11,8 @@ services:
       # Read from the .env file next to this one. Compose stops with this message if it's missing.
       MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Copy .env.example to .env and set MSSQL_SA_PASSWORD}
     ports:
+      # Your machine's port on the left, set by MSSQL_PORT in .env. On the right, the port SQL Server listens on
+      # inside the container, which is always 1433.
       - "${MSSQL_PORT:-14330}:1433"
     volumes:
       - sqlserver-data:/var/opt/mssql
@@ -22,5 +24,19 @@ services:
       retries: 12
       start_period: 20s
 
+  seq:
+    # Seq: a log server with a web page for searching the API's structured logs, at http://localhost:5380.
+    image: datalust/seq:latest
+    environment:
+      ACCEPT_EULA: "Y"
+      # No sign-in. Safe only because the port below is open to this computer alone; never do this on a server.
+      SEQ_FIRSTRUN_NOAUTHENTICATION: "True"
+    ports:
+      # 127.0.0.1 keeps Seq off your network. Inside the container, port 80 serves the web page and takes in logs.
+      - "127.0.0.1:5380:80"
+    volumes:
+      - seq-data:/data
+
 volumes:
   sqlserver-data:
+  seq-data:

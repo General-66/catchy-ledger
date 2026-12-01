@@ -15,6 +15,9 @@ public sealed record LedgerDatabase(string AdminConnectionString, string AppConn
     /// a deadlock as the error it is, instead of having it retried.
     /// </summary>
     public SqlLedger AsApp(SqlRetryPolicy? retryPolicy = null) => new(AppConnectionString, retryPolicy);
+    
+    /// <summary>The audit log as the application sees it.</summary>
+    public SqlAuditLog AuditLogAsApp() => new(AppConnectionString);
 
     /// <summary>Runs one SQL statement as the application.</summary>
     public Task ExecuteAsAppAsync(string sql, object? parameters = null) => ExecuteAsync(AppConnectionString, sql, parameters);

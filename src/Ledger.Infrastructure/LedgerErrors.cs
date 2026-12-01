@@ -23,6 +23,7 @@ public static class LedgerErrors
     public const int TransactionNotFound = 50011;
     public const int AlreadyReversed = 50012;
     public const int ReversalOfReversal = 50013;
+    public const int AccountNotFound = 50014;
 
     /// <summary>A required value such as CreatedBy or the Idempotency-Key was missing.</summary>
     public const int MissingRequestDetails = 50020;

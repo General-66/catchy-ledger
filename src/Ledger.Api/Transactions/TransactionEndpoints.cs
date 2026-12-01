@@ -1,8 +1,10 @@
-﻿using Ledger.Api.Authentication;
+﻿using Ledger.Api.Audit;
+using Ledger.Api.Authentication;
 using Ledger.Api.Errors;
 using Ledger.Domain;
 using Ledger.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
+using static System.Net.WebRequestMethods;
 
 namespace Ledger.Api.Transactions;
 
@@ -60,6 +62,8 @@ public static class TransactionEndpoints
             return keyProblem;
         }
 
+        var requestInfo = IdempotentPosting.Describe(http, "POST /transactions", key, request);
+
         var errors = request.Validate();
         if (errors.Any)
         {
@@ -77,13 +81,14 @@ public static class TransactionEndpoints
         // The domain checks every accounting rule. A broken one throws LedgerRuleException, which becomes a 422.
         var transaction = Transaction.Create(request.Description, request.EffectiveDate ?? calendar.Today, request.ToPostings(accounts));
 
-        var requestInfo = IdempotentPosting.Describe(http, "POST /transactions", key, request);
         return await IdempotentPosting.PostOnceAsync(http, ledger, requestInfo,
             () => ledger.PostAsync(transaction, requestInfo, cancellationToken), cancellationToken);
     }
 
-    private static async Task<IResult> GetAsync(long id, SqlLedger ledger, CancellationToken cancellationToken)
+    private static async Task<IResult> GetAsync(long id, HttpContext http, SqlLedger ledger, CancellationToken cancellationToken)
     {
+        http.Audit().TransactionId = id;
+
         var transaction = await ledger.GetTransactionAsync(id, cancellationToken);
         return transaction is null
             ? Problems.Result(StatusCodes.Status404NotFound, ProblemCodes.TransactionNotFound,

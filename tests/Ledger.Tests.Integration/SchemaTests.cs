@@ -16,7 +16,7 @@ public sealed class SchemaTests(SqlServerFixture sqlServer) : IAsyncLifetime
     public Task DisposeAsync() => Task.CompletedTask;
 
     [Fact]
-    public async Task Transactions_and_Postings_are_append_only_ledger_tables_and_the_others_are_not()
+    public async Task The_books_and_the_audit_log_are_append_only_ledger_tables_and_the_others_are_not()
     {
         const string sql = "SELECT ledger_type_desc FROM sys.tables WHERE object_id = OBJECT_ID(@Table);";
 
@@ -24,6 +24,7 @@ public sealed class SchemaTests(SqlServerFixture sqlServer) : IAsyncLifetime
         Assert.Equal("APPEND_ONLY_LEDGER_TABLE", await _database.ScalarAsync<string>(sql, new { Table = "dbo.Postings" }));
         Assert.Equal("NON_LEDGER_TABLE", await _database.ScalarAsync<string>(sql, new { Table = "dbo.Accounts" }));
         Assert.Equal("NON_LEDGER_TABLE", await _database.ScalarAsync<string>(sql, new { Table = "dbo.AccountBalances" }));
+        Assert.Equal("APPEND_ONLY_LEDGER_TABLE", await _database.ScalarAsync<string>(sql, new { Table = "dbo.AuditLog" }));
     }
 
     [Fact]
@@ -43,7 +44,7 @@ public sealed class SchemaTests(SqlServerFixture sqlServer) : IAsyncLifetime
         var scriptsInDb = typeof(LedgerMigrator).Assembly.GetManifestResourceNames()
             .Count(name => name.StartsWith(LedgerMigrator.ScriptPrefix, StringComparison.Ordinal));
 
-        Assert.Equal(10, scriptsInDb);
+        Assert.Equal(13, scriptsInDb);
         Assert.Equal(scriptsInDb, scriptsRun);
     }
 
@@ -52,7 +53,7 @@ public sealed class SchemaTests(SqlServerFixture sqlServer) : IAsyncLifetime
     {
         LedgerMigrator.Migrate(_database.AdminConnectionString);
 
-        Assert.Equal(10, await _database.ScalarAsync<int>("SELECT COUNT(*) FROM dbo.SchemaVersions;"));
+        Assert.Equal(13, await _database.ScalarAsync<int>("SELECT COUNT(*) FROM dbo.SchemaVersions;"));
     }
 
     [Fact]
@@ -73,5 +74,17 @@ public sealed class SchemaTests(SqlServerFixture sqlServer) : IAsyncLifetime
         // Script 0008 worked out a balance for every account that existed before it; usp_CreateAccount adds one for each new one.
         Assert.Empty(await _database.AccountsWithWrongBalancesAsync());
         Assert.Equal(4, await _database.ScalarAsync<int>("SELECT COUNT(*) FROM dbo.AccountBalances WHERE AccountId <= 4 AND BalanceMinor = 0;"));
+    }
+
+    [Fact]
+    public async Task Accounts_is_a_temporal_table_that_keeps_its_old_versions_in_AccountsHistory()
+    {
+        const string sql = """
+            SELECT CONCAT(temporal_type_desc, ' ', OBJECT_NAME(history_table_id))
+            FROM sys.tables
+            WHERE object_id = OBJECT_ID(N'dbo.Accounts');
+            """;
+
+        Assert.Equal("SYSTEM_VERSIONED_TEMPORAL_TABLE AccountsHistory", await _database.ScalarAsync<string>(sql));
     }
 }

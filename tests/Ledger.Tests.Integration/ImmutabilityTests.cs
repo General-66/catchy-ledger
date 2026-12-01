@@ -74,26 +74,31 @@ public sealed class ImmutabilityTests(SqlServerFixture sqlServer) : IAsyncLifeti
     [Fact]
     public async Task The_app_role_is_denied_every_direct_write_to_the_books()
     {
-        // The ledger table refuses UPDATE and DELETE before the DENY is ever checked, so read the DENYs from
-        // db/0006 and db/0008 straight out of SQL Server's permission catalog instead.
+        // The ledger tables refuse UPDATE and DELETE before a DENY is ever checked, so read the DENYs from db/0006,
+        // 0008, 0011 and 0012 straight out of SQL Server's permission catalog instead.
         await using var connection = new SqlConnection(_database.AdminConnectionString);
         var denied = await connection.QueryAsync<string>(
             """
-        SELECT CONCAT(OBJECT_NAME(p.major_id), ' ', p.permission_name)
-        FROM sys.database_permissions AS p
-        JOIN sys.database_principals AS r ON r.principal_id = p.grantee_principal_id
-        WHERE r.name = N'ledger_app' AND p.state_desc = N'DENY'
-        ORDER BY 1;
-        """);
+            SELECT CONCAT(OBJECT_NAME(p.major_id), ' ', p.permission_name)
+            FROM sys.database_permissions AS p
+            JOIN sys.database_principals AS r ON r.principal_id = p.grantee_principal_id
+            WHERE r.name = N'ledger_app' AND p.state_desc = N'DENY';
+            """);
 
-        Assert.Equal(
-            new[]
-            {
-                 "AccountBalances DELETE", "AccountBalances INSERT", "AccountBalances UPDATE", "Accounts INSERT",
-                 "Postings DELETE", "Postings INSERT", "Postings UPDATE", "Transactions DELETE", "Transactions INSERT", "Transactions UPDATE",
-            },
-            denied);
+        string[] expected =
+        [
+            "AccountBalances DELETE", "AccountBalances INSERT", "AccountBalances UPDATE",
+            "Accounts DELETE", "Accounts INSERT", "Accounts UPDATE",
+            "AccountsHistory DELETE", "AccountsHistory INSERT", "AccountsHistory UPDATE",
+            "AuditLog DELETE", "AuditLog INSERT", "AuditLog UPDATE",
+            "Postings DELETE", "Postings INSERT", "Postings UPDATE",
+            "Transactions DELETE", "Transactions INSERT", "Transactions UPDATE",
+        ];
+
+        // Sorted here, character by character, so the order doesn't depend on the database's collation.
+        Assert.Equal(expected, denied.Order(StringComparer.Ordinal));
     }
+
 
     [Fact]
     public async Task Even_the_administrator_cannot_update_a_posting()

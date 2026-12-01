@@ -2,6 +2,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Ledger.Api.Errors;
+using Ledger.Api.Audit;
 using Ledger.Infrastructure;
 using Microsoft.Data.SqlClient;
 
@@ -61,7 +62,13 @@ public static class IdempotentPosting
         var caller = http.User.Identity?.Name
             ?? throw new InvalidOperationException("Only callers with an API key reach this endpoint.");
 
-        return new RequestInfo(caller, key, RequestInfo.HashOf($"{endpoint}\n{JsonSerializer.Serialize(body, FingerprintJson)}"));
+        var request = new RequestInfo(caller, key, RequestInfo.HashOf($"{endpoint}\n{JsonSerializer.Serialize(body, FingerprintJson)}"));
+
+        // The audit row keeps the key and the fingerprint too, so a refused attempt and its later retry can be matched up.
+        var audit = http.Audit();
+        audit.IdempotencyKey = request.IdempotencyKey;
+        audit.RequestHash = request.RequestHash;
+        return request;
     }
 
     /// <summary>
@@ -122,6 +129,10 @@ public static class IdempotentPosting
         {
             http.Response.Headers[ReplayedHeader] = "true";
         }
+
+        var audit = http.Audit();
+        audit.TransactionId = transactionId;
+        audit.Replayed = replayed;
 
         return TypedResults.Created($"/transactions/{transactionId}", TransactionResponse.From(transaction));
     }
