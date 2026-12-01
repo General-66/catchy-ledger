@@ -42,6 +42,8 @@ public static class ProblemCodes
     public const string ReversalOfReversal = "ReversalOfReversal";
     public const string InsufficientFunds = "InsufficientFunds";
     public const string IdempotencyKeyReused = "IdempotencyKeyReused";
+    // 429 Too Many Requests: one computer sent more than its share this minute.
+    public const string TooManyRequests = "TooManyRequests";
 
     // 500: our fault, not the caller's.
     public const string InternalError = "InternalError";
@@ -70,6 +72,7 @@ public static class Problems
         StatusCodes.Status404NotFound => ProblemCodes.NotFound,
         StatusCodes.Status405MethodNotAllowed => ProblemCodes.MethodNotAllowed,
         StatusCodes.Status415UnsupportedMediaType => ProblemCodes.UnsupportedMediaType,
+        StatusCodes.Status429TooManyRequests => ProblemCodes.TooManyRequests,
         >= StatusCodes.Status500InternalServerError => ProblemCodes.InternalError,
         _ => ProblemCodes.HttpError,
     };

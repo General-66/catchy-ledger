@@ -84,6 +84,31 @@ public sealed class SqlLedger
             : new Account(row.Id, row.Code, row.Name, Enum.Parse<AccountType>(row.Type), Currency.FromCode(row.Currency), row.AllowOverdraft);
     }
 
+    /// <summary>Finds an account by its code, such as 2000-0001, or returns null if there's none.</summary>
+    public async Task<Account?> FindAccountByCodeAsync(string code, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(code);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(code.Length, MaxAccountCodeLength, nameof(code));
+
+        const string sql = """
+            SELECT Id, Code, Name, Type, Currency, AllowOverdraft
+            FROM dbo.Accounts
+            WHERE Code = @Code;
+            """;
+
+        // Sent as varchar(20), the column's own type, so SQL Server can seek UQ_Accounts_Code. A plain string goes as
+        // nvarchar, and comparing nvarchar with a varchar column can turn that seek into a scan of every account.
+        var parameters = new { Code = new DbString { Value = code, IsAnsi = true, Length = MaxAccountCodeLength } };
+
+        await using var connection = new SqlConnection(_connectionString);
+        var row = await connection.QuerySingleOrDefaultAsync<AccountRow>(new CommandDefinition(
+            sql, parameters, cancellationToken: cancellationToken));
+
+        return row is null
+            ? null
+            : new Account(row.Id, row.Code, row.Name, Enum.Parse<AccountType>(row.Type), Currency.FromCode(row.Currency), row.AllowOverdraft);
+    }
+
     /// <summary>
     /// Changes an account's name, its overdraft setting, or both, through dbo.usp_UpdateAccount. Null leaves that one
     /// as it is. Returns false if nothing actually changed, and then no new version is written. An account that

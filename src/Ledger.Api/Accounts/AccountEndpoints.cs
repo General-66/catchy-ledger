@@ -23,6 +23,16 @@ public static class AccountEndpoints
             .ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status409Conflict);
 
+        accounts.MapGet("", FindByCodeAsync)
+            .RequireAuthorization(LedgerPolicies.Read)
+            .WithName("FindAccountByCode")
+            .WithSummary("Find an account by its code")
+            .WithDescription("People know accounts by their codes, such as 1000 for Bank or 2000-0001 for a wallet. Look "
+                + "one up here, as in ?code=1000, to learn the account's Id, which every other endpoint takes.")
+            .Produces<AccountResponse>()
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
         accounts.MapGet("/{id:long}", GetAsync)
             .RequireAuthorization(LedgerPolicies.Read)
             .WithName("GetAccount")
@@ -78,6 +88,27 @@ public static class AccountEndpoints
             return Problems.Result(StatusCodes.Status409Conflict, ProblemCodes.DuplicateAccountCode,
                 "Account code already in use", $"An account with code '{request.Code}' already exists.");
         }
+    }
+
+    private static async Task<IResult> FindByCodeAsync(string? code, HttpContext http, SqlLedger ledger, CancellationToken cancellationToken)
+    {
+        if (!AccountValidation.IsValidCode(code))
+        {
+            var errors = new ValidationErrors();
+            errors.Add("code", AccountValidation.CodeRule);
+            return Problems.Validation(errors);
+        }
+
+        var account = await ledger.FindAccountByCodeAsync(code, cancellationToken);
+        if (account is null)
+        {
+            return Problems.Result(StatusCodes.Status404NotFound, ProblemCodes.AccountNotFound,
+                "Account not found", $"No account has the code '{code}'.");
+        }
+
+        http.Audit().AccountId = account.Id;
+        var storedBalance = await ledger.GetStoredBalanceAsync(account, cancellationToken);
+        return TypedResults.Ok(AccountResponse.From(account, storedBalance));
     }
 
     private static async Task<IResult> GetAsync(long id, HttpContext http, SqlLedger ledger, CancellationToken cancellationToken)
