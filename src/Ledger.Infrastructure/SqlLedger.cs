@@ -126,13 +126,15 @@ public sealed class SqlLedger
     /// </summary>
     public async Task<IReadOnlyList<AccountVersion>> GetAccountHistoryAsync(long accountId, CancellationToken cancellationToken = default)
     {
-        // FOR SYSTEM_TIME ALL reads the current row and every old one in dbo.AccountsHistory together.
-        // ValidFrom and ValidTo are HIDDEN columns, so they have to be named to be read.
         const string sql = """
             SELECT Name, AllowOverdraft, ChangedBy, ValidFrom, ValidTo
-            FROM dbo.Accounts FOR SYSTEM_TIME ALL
+            FROM dbo.Accounts
             WHERE Id = @Id
-            ORDER BY ValidFrom;
+            UNION ALL
+            SELECT Name, AllowOverdraft, ChangedBy, ValidFrom, ValidTo
+            FROM dbo.AccountsHistory
+            WHERE Id = @Id
+            ORDER BY ValidFrom, ValidTo;
             """;
 
         await using var connection = new SqlConnection(_connectionString);
