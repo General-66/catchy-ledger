@@ -4,7 +4,7 @@ Date: 2026-11-26
 
 ## Status
 
-Accepted
+Accepted. Amended by [ADR 0010](0010-leave-scanner-noise-out-of-the-audit-log.md): scanners' requests for paths that don't exist, sent with no API key, aren't audited.
 
 ## Context
 
