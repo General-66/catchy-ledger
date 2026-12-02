@@ -14,6 +14,7 @@
     <Project Path="tests/Ledger.Tests.Unit/Ledger.Tests.Unit.csproj" />
   </Folder>
   <Folder Name="/tools/">
+    <Project Path="tools/Ledger.DemoData/Ledger.DemoData.csproj" Id="4e8dbce2-18b1-498c-a8d9-c315925f24bd" />
     <Project Path="tools/Ledger.RaceLab/Ledger.RaceLab.csproj" Id="99f0741e-ec10-47df-80a7-6ef840e8830d" />
   </Folder>
 </Solution>

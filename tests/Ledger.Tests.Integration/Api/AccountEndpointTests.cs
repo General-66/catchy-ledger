@@ -121,5 +121,40 @@ public sealed class AccountEndpointTests(SqlServerFixture sqlServer) : IAsyncLif
         Assert.Equal((code, name, type, "ZAR", true), (account.Code, account.Name, account.Type, account.Currency, account.AllowOverdraft));
     }
 
+    [Fact]
+    public async Task An_account_can_be_found_by_its_code()
+    {
+        var code = NewWalletCode();
+        var opened = await (await _writer.PostJsonAsync("/accounts",
+            new CreateAccountRequest(code, "Customer Wallet", AccountType.Liability, "ZAR", AllowOverdraft: false))).ReadJsonAsync<AccountResponse>();
+
+        var response = await _writer.GetAsync($"/accounts?code={code}");
+
+        await response.ShouldBeAsync(HttpStatusCode.OK);
+        Assert.Equal(opened, await response.ReadJsonAsync<AccountResponse>());
+    }
+
+    [Fact]
+    public async Task A_code_no_account_has_is_404()
+    {
+        var response = await _writer.GetAsync($"/accounts?code={NewWalletCode()}");
+
+        await response.ShouldBeAsync(HttpStatusCode.NotFound);
+        Assert.Equal(ProblemCodes.AccountNotFound, await response.ProblemCodeAsync());
+    }
+
+    [Theory]
+    [InlineData("/accounts")]                     // no code at all
+    [InlineData("/accounts?code=")]               // an empty one
+    [InlineData("/accounts?code=has%20a%20space")] // a character a code can't hold
+    [InlineData("/accounts?code=2000-0001-0001-0001-0001")] // 24 characters: too long
+    public async Task Looking_up_an_impossible_code_is_a_400(string path)
+    {
+        var response = await _writer.GetAsync(path);
+
+        await response.ShouldBeAsync(HttpStatusCode.BadRequest);
+        Assert.Equal(ProblemCodes.ValidationFailed, await response.ProblemCodeAsync());
+    }
+
     private static string NewWalletCode() => $"2000-{Guid.NewGuid().ToString("N")[..8]}";
 }

@@ -142,6 +142,20 @@ public sealed class AuditTrailTests(SqlServerFixture sqlServer) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_made_up_path_with_no_api_key_gets_its_404_but_no_audit_row()
+    {
+        // What an internet scanner sends all day. ADR 0010: answered and logged, but not audited.
+        using var scanner = _api.ClientWith(apiKey: null);
+        var correlationId = NewCorrelationId();
+
+        var response = await scanner.GetWithCorrelationIdAsync("/wp-login.php", correlationId);
+
+        await response.ShouldBeAsync(HttpStatusCode.NotFound);
+        Assert.Equal(correlationId, response.CorrelationIdOf()); // its log line still carries the ID
+        Assert.Empty(await _reader.AuditTrailAsync(correlationId));
+    }
+
+    [Fact]
     public async Task The_health_check_and_the_docs_leave_no_audit_rows()
     {
         var health = NewCorrelationId();

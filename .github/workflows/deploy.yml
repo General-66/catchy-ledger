@@ -1,0 +1,74 @@
+name: Deploy
+
+# Puts main on Azure once CI has passed on it: brings Azure SQL up to date, deploys the API, then checks the live
+# /health answers. It never runs for a pull request. "Run workflow" on GitHub's Actions tab runs it by hand.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+# Two deploys never overlap. A second one waits for the first to finish instead of cancelling it halfway.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Migrate Azure SQL and deploy the API
+    # Only after CI passed on a push to main, which is what merging a pull request is.
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Must match the subject in the federated credential (Step 3), which ends in :environment:Production.
+    environment:
+      name: Production
+      url: ${{ steps.deploy.outputs.webapp-url }}
+    permissions:
+      id-token: write # lets azure/login trade GitHub's sign-in token for an Azure one: no Azure password stored anywhere
+      contents: read
+    steps:
+      - name: Check out the commit CI tested
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Install the .NET SDK pinned in global.json
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Publish the API
+        run: dotnet publish src/Ledger.Api/Ledger.Api.csproj --configuration Release --output ./publish
+
+      - name: Bring Azure SQL up to date
+        # The same migrator as on your laptop. Scripts already run are skipped, so it's safe on every deploy. It runs
+        # before the new code goes live, and scripts only ever add, so the old code keeps working in between.
+        env:
+          ConnectionStrings__LedgerAdmin: ${{ secrets.AZURE_SQL_ADMIN_CONNECTION_STRING }}
+          ConnectionStrings__Ledger: ${{ secrets.AZURE_SQL_APP_CONNECTION_STRING }}
+        run: dotnet run --project src/Ledger.Migration/Ledger.Migration.csproj --configuration Release
+
+      - name: Sign in to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy the API to App Service
+        id: deploy
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: catchy-ledger
+          package: ./publish
+
+      - name: Check the live API answers
+        # The free app restarts after a deploy and the free database may be waking up, so allow a few minutes.
+        run: >
+          curl --fail --silent --show-error --retry 12 --retry-delay 15 --retry-all-errors --max-time 120
+          "${{ steps.deploy.outputs.webapp-url }}/health"

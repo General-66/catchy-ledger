@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+using Ledger.Api.Authentication;
 using Ledger.Api.Logging;
 using Ledger.Infrastructure;
 
@@ -11,12 +12,25 @@ namespace Ledger.Api.Audit;
 /// </summary>
 public sealed class AuditMiddleware(RequestDelegate next, SqlAuditLog auditLog, ILogger<AuditMiddleware> logger)
 {
-    /// <summary>What the audit log leaves out: Azure's health probe and the API docs, which change nothing and name no one.</summary>
-    private static readonly PathString[] NotAudited = ["/health", "/openapi", "/scalar"];
+    /// <summary>The action recorded for a request no named endpoint answered, such as /nowhere.</summary>
+    public const string UnmatchedAction = "Unmatched";
 
     public async Task InvokeAsync(HttpContext http)
     {
-        if (Array.Exists(NotAudited, path => http.Request.Path.StartsWithSegments(path)))
+        // The root, the docs and the health check change nothing and name no one.
+        if (PublicPaths.IsDocsOrHealth(http.Request.Path))
+        {
+            await next(http);
+            return;
+        }
+
+        // Routing has already chosen the endpoint, so read its name now: the exception handler clears it later.
+        var action = http.GetEndpoint()?.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName ?? UnmatchedAction;
+
+        // Internet scanners request made-up paths such as /wp-login.php all day, and never send an API key. They get
+        // their 404 and a log line, but no audit row: on the free Azure SQL database each row would wake the database
+        // and use up its free monthly time (ADR 0010). A request to a real endpoint, or with a key, is always audited.
+        if (action == UnmatchedAction && !http.Request.Headers.ContainsKey(ApiKeyAuthenticationHandler.HeaderName))
         {
             await next(http);
             return;
@@ -25,9 +39,6 @@ public sealed class AuditMiddleware(RequestDelegate next, SqlAuditLog auditLog, 
         var started = Stopwatch.GetTimestamp();
         var facts = new AuditFacts();
         http.Features.Set(facts);
-
-        // Routing has already chosen the endpoint, so read its name now: the exception handler clears it later.
-        var action = http.GetEndpoint()?.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName ?? "Unmatched";
 
         // Either path below may get here first; this makes sure only one of them writes.
         var written = 0;

@@ -1,4 +1,5 @@
-﻿using Ledger.Api.Errors;
+﻿using System.Diagnostics.CodeAnalysis;
+using Ledger.Api.Errors;
 using Ledger.Domain;
 using Ledger.Infrastructure;
 
@@ -81,15 +82,22 @@ public static class AccountValidation
     /// <summary>The longest name the Accounts table stores (nvarchar(100)).</summary>
     public const int MaxNameLength = 100;
 
+    /// <summary>What an account code may look like, as an error message says it.</summary>
+    public static readonly string CodeRule = $"Use 1 to {MaxCodeLength} letters, digits or hyphens, such as 2000-0001.";
+
+    /// <summary>
+    /// True for a code the Accounts table can hold: 1 to 20 letters, digits or hyphens. Code is a varchar column, which
+    /// holds plain ASCII only: SQL Server would quietly turn any other character into '?'. So those are refused here.
+    /// </summary>
+    public static bool IsValidCode([NotNullWhen(true)] string? code) =>
+        !string.IsNullOrWhiteSpace(code) && code.Length <= MaxCodeLength && code.All(c => char.IsAsciiLetterOrDigit(c) || c == '-');
+
     public static ValidationErrors Validate(this CreateAccountRequest request)
     {
         var errors = new ValidationErrors();
-
-        // varchar holds plain ASCII only: SQL Server would quietly turn other characters into '?'. So refuse them here.
-        if (string.IsNullOrWhiteSpace(request.Code) || request.Code.Length > MaxCodeLength
-            || !request.Code.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
+        if (!IsValidCode(request.Code))
         {
-            errors.Add("code", $"Use 1 to {MaxCodeLength} letters, digits or hyphens, such as 2000-0001.");
+            errors.Add("code", CodeRule);
         }
 
         errors.RequireText("name", request.Name, MaxNameLength);

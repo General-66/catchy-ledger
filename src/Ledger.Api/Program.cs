@@ -6,8 +6,9 @@ using Ledger.Api.Authentication;
 using Ledger.Api.Errors;
 using Ledger.Api.Logging;
 using Ledger.Api.OpenApi;
-using Ledger.Api.Transactions;
+using Ledger.Api.RateLimiting;
 using Ledger.Api.Reports;
+using Ledger.Api.Transactions;
 using Ledger.Infrastructure;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
@@ -16,6 +17,7 @@ using Scalar.AspNetCore;
 var builder = WebApplication.CreateBuilder(args);
 
 // Structured logs: the console always; in Development also a daily file and Seq (Logging/LedgerLogging.cs).
+// On Azure the console is what App Service's log stream shows.
 builder.AddLedgerLogging();
 
 // JSON reads strictly: a missing, misspelled or null field is a 400, never a silent default, and a number must be
@@ -61,6 +63,9 @@ builder.Services.AddAuthorizationBuilder()
     .AddPolicy(LedgerPolicies.Read, policy => policy.RequireRole(nameof(ApiRole.Read), nameof(ApiRole.Write)))
     .AddPolicy(LedgerPolicies.Write, policy => policy.RequireRole(nameof(ApiRole.Write)));
 
+// A fair share for everyone: each computer gets RateLimits:RequestsPerMinute (RateLimiting/LedgerRateLimiting.cs).
+builder.Services.AddLedgerRateLimiting();
+
 // OpenAPI describes every endpoint as JSON at /openapi/v1.json; Scalar shows it as browsable docs at /scalar.
 builder.Services.AddOpenApi(options => options
     .AddDocumentTransformer<LedgerOpenApiTransformer>()
@@ -72,8 +77,17 @@ builder.Services.AddHealthChecks().AddCheck<LedgerDatabaseHealthCheck>("database
 var app = builder.Build();
 
 // Stop at startup, with a clear message, if the API keys or the connection string are missing or wrong.
-app.Services.GetRequiredService<ApiKeyStore>();
+var apiKeys = app.Services.GetRequiredService<ApiKeyStore>();
 app.Services.GetRequiredService<SqlLedger>();
+
+// The live docs can come with a key already filled in, so a visitor can press Send straight away. The page is
+// public, so the key must be a Read key: never let a key that can post money into it.
+var visitorKey = app.Configuration["Docs:VisitorApiKey"];
+if (!string.IsNullOrEmpty(visitorKey) && apiKeys.Find(visitorKey) is not { Role: ApiRole.Read })
+{
+    throw new InvalidOperationException(
+        "Docs:VisitorApiKey must be the key of a caller with the Read role. The docs page is public: never put a Write key in it.");
+}
 
 // The order matters: each step wraps every step after it.
 app.UseMiddleware<CorrelationIdMiddleware>(); // 1. Settle the correlation ID first, so everything after it can use it.
@@ -84,13 +98,32 @@ app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseHttpsRedirection();
 app.UseAuthentication();
+app.UseRateLimiter();                         // After authentication, so it knows a Write caller, who isn't limited.
+// A path no endpoint answers is a 404, with or without a key. Without this, the fallback policy would answer a made-up
+// path sent with no key with a 401, as if it existed and only needed a key. Scanners get their 404 (ADR 0010).
+app.Use(async (http, next) =>
+{
+    if (http.GetEndpoint() is null)
+    {
+        http.Response.StatusCode = StatusCodes.Status404NotFound; // UseStatusCodePages turns it into Problem Details
+        return;
+    }
+
+    await next(http);
+});
 app.UseAuthorization();
 
 // Public: the docs and the health check. Everything else needs an API key.
+app.MapGet("/", () => TypedResults.Redirect("/scalar")).AllowAnonymous().ExcludeFromDescription(); // a browser at the root goes to the docs
 app.MapOpenApi().AllowAnonymous();
-app.MapScalarApiReference(options => options
-        .WithTitle("Catchy Ledger API")
-        .AddPreferredSecuritySchemes(ApiKeyAuthenticationHandler.SchemeName))
+app.MapScalarApiReference(options =>
+{
+    options.WithTitle("Catchy Ledger API").AddPreferredSecuritySchemes(ApiKeyAuthenticationHandler.SchemeName);
+    if (!string.IsNullOrEmpty(visitorKey))
+    {
+        options.AddApiKeyAuthentication(ApiKeyAuthenticationHandler.SchemeName, scheme => scheme.Value = visitorKey);
+    }
+})
     .AllowAnonymous();
 app.MapHealthChecks("/health").AllowAnonymous();
 
